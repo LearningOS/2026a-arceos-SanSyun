@@ -94,6 +94,8 @@ axfs_ramfs = { path = "./axfs_ramfs" }
 
 [patch.crates-io]
 kernel_guard = { path = "../crates/kernel_guard"} 
+# Use the in-tree RAM filesystem so exercises can extend it.
+axfs_ramfs = { path = "./axfs_ramfs" }
 
 [profile.release]
 lto = true

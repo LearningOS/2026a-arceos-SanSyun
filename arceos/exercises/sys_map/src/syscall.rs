@@ -1,7 +1,9 @@
 #![allow(dead_code)]
 
 use core::ffi::{c_void, c_char, c_int};
+use alloc::vec::Vec;
 use axhal::arch::TrapFrame;
+use axhal::mem::{MemoryAddr, VirtAddr, PAGE_SIZE_4K};
 use axhal::trap::{register_trap_handler, SYSCALL};
 use axerrno::LinuxError;
 use axtask::current;
@@ -131,16 +133,73 @@ fn handle_syscall(tf: &TrapFrame, syscall_num: usize) -> isize {
     ret
 }
 
-#[allow(unused_variables)]
 fn sys_mmap(
     addr: *mut usize,
     length: usize,
     prot: i32,
     flags: i32,
     fd: i32,
-    _offset: isize,
+    offset: isize,
 ) -> isize {
-    unimplemented!("no sys_mmap!");
+    if length == 0 {
+        return -LinuxError::EINVAL.code() as isize;
+    }
+    let mapped_len = (length + PAGE_SIZE_4K - 1) & !(PAGE_SIZE_4K - 1);
+    let prot = MmapProt::from_bits_truncate(prot);
+    let flags = MmapFlags::from_bits_truncate(flags);
+    let map_flags = MappingFlags::from(prot);
+
+    // Read the file content first: `sys_read` may block, so the address space
+    // must not be locked while doing I/O.
+    let mut data = Vec::new();
+    if !flags.contains(MmapFlags::MAP_ANONYMOUS) {
+        if fd < 0 {
+            return -LinuxError::EBADF.code() as isize;
+        }
+        if api::sys_lseek(fd, offset as _, 0) < 0 {
+            return -LinuxError::EINVAL.code() as isize;
+        }
+        data.resize(mapped_len, 0);
+        let n = api::sys_read(fd, data.as_mut_ptr() as *mut c_void, mapped_len);
+        if n < 0 {
+            return n as isize;
+        }
+        data.truncate(n as usize);
+    }
+
+    let aspace = current().task_ext().aspace.clone();
+    let mut aspace = aspace.lock();
+
+    let start = if flags.contains(MmapFlags::MAP_FIXED) {
+        let start = VirtAddr::from(addr as usize);
+        if !start.is_aligned_4k() || !aspace.contains_range(start, mapped_len) {
+            return -LinuxError::EINVAL.code() as isize;
+        }
+        start
+    } else {
+        let hint = if addr.is_null() {
+            VirtAddr::from(PAGE_SIZE_4K)
+        } else {
+            VirtAddr::from(addr as usize)
+        };
+        match aspace.find_free_area_in(hint, mapped_len) {
+            Some(start) => start,
+            None => return -LinuxError::ENOMEM.code() as isize,
+        }
+    };
+
+    if aspace
+        .map_alloc(start, mapped_len, map_flags, true)
+        .is_err()
+    {
+        return -LinuxError::ENOMEM.code() as isize;
+    }
+    // For file mappings, copy the initial file content into the new pages.
+    if !data.is_empty() && aspace.write(start, &data).is_err() {
+        return -LinuxError::EFAULT.code() as isize;
+    }
+
+    start.as_usize() as isize
 }
 
 fn sys_openat(dfd: c_int, fname: *const c_char, flags: c_int, mode: api::ctypes::mode_t) -> isize {

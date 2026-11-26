@@ -165,6 +165,47 @@ impl VfsNodeOps for DirNode {
         }
     }
 
+    fn rename(&self, src_path: &str, dst_path: &str) -> VfsResult {
+        log::debug!("rename at ramfs: {} -> {}", src_path, dst_path);
+        let (src_name, src_rest) = split_path(src_path);
+        if let Some(rest) = src_rest {
+            // The source is inside a subdirectory: rename it there.
+            let subdir = self
+                .children
+                .read()
+                .get(src_name)
+                .cloned()
+                .ok_or(VfsError::NotFound)?;
+            return subdir.rename(rest, dst_path);
+        }
+        if src_name.is_empty() || src_name == "." || src_name == ".." {
+            return Err(VfsError::InvalidInput);
+        }
+        // This filesystem only supports renaming in the same directory, so the
+        // directory part of `dst_path` carries no information here: the VFS
+        // layer passes the full path while this node only knows its own tree.
+        // Only the final component (the new name) matters.
+        let dst_name = dst_path
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .ok_or(VfsError::InvalidInput)?;
+        if dst_name.is_empty() || dst_name == "." || dst_name == ".." {
+            return Err(VfsError::InvalidInput);
+        }
+        if src_name == dst_name {
+            return Ok(());
+        }
+
+        let mut children = self.children.write();
+        if children.contains_key(dst_name) {
+            return Err(VfsError::AlreadyExists);
+        }
+        let node = children.remove(src_name).ok_or(VfsError::NotFound)?;
+        children.insert(dst_name.into(), node);
+        Ok(())
+    }
+
     axfs_vfs::impl_vfs_dir_default! {}
 }
 

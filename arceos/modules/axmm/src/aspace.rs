@@ -91,6 +91,12 @@ impl AddrSpace {
         self.areas.find_free_area(hint, size, limit)
     }
 
+    /// Finds a free area of `size` bytes in this address space, starting from
+    /// `hint`. The search is limited to this address space's own VA range.
+    pub fn find_free_area_in(&self, hint: VirtAddr, size: usize) -> Option<VirtAddr> {
+        self.areas.find_free_area(hint, size, self.va_range)
+    }
+
     /// Add a new linear mapping.
     ///
     /// The mapping is linear, i.e., `start_vaddr` is mapped to `start_paddr`,

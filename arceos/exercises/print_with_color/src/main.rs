@@ -6,5 +6,6 @@ use axstd::println;
 
 #[cfg_attr(feature = "axstd", no_mangle)]
 fn main() {
-    println!("[WithColor]: Hello, Arceos!");
+    // ANSI escape sequence: bright cyan foreground, reset at the end of line.
+    println!("\x1b[1;36m[WithColor]: Hello, Arceos!\x1b[0m");
 }
